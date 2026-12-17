@@ -1,13 +1,5 @@
-name: Build desktop app
 
-# Builds the Evolut Productivity Agent for BOTH macOS and Windows on GitHub's
-# cloud machines. Run it by hand from the Actions tab ("Run workflow"), or it
-# runs automatically when a version tag like v1.0.2 is pushed. The finished
-# installers are attached to the run as downloadable artifacts.
-#
-# The app's native modules (uiohook-napi, active-win) and the macOS .dmg can
-# only be produced on their own OS, which is why each build runs on a matching
-# runner — macos-latest and windows-latest.
+name: Build desktop app
 
 on:
   workflow_dispatch: {}
@@ -25,11 +17,13 @@ jobs:
             script: build:mac
           - os: windows-latest
             script: build:win
+
     runs-on: ${{ matrix.os }}
+
     defaults:
       run:
-        # The app lives in a subfolder of the repo, so every command runs here.
         working-directory: desktop-agent
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,20 +46,44 @@ jobs:
 
       - name: Build
         shell: bash
-        # --publish never: just build the installers, never push a GitHub release.
         run: npm run ${{ matrix.script }} -- --publish never
         env:
-          # No Apple Developer certificate in CI, so build unsigned rather than
-          # failing while hunting for one. (Employees bypass Gatekeeper once on
-          # first open; see the README/handover notes.)
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Verify macOS minimum version
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -e
+
+          found=false
+
+          while IFS= read -r -d '' app; do
+            plist="$app/Contents/Info.plist"
+            version=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$plist")
+
+            echo "$app requires macOS $version"
+
+            if [ "$version" != "12.0" ]; then
+              echo "ERROR: Expected minimum macOS version 12.0"
+              exit 1
+            fi
+
+            found=true
+          done < <(find dist -type d -name "Evolut Productivity Agent.app" -print0)
+
+          if [ "$found" = false ]; then
+            echo "ERROR: Application bundle not found"
+            exit 1
+          fi
+
+          echo "macOS minimum version verification passed."
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.os }}-installers
-          # Paths are relative to the repo root, not the working-directory above.
           path: |
             desktop-agent/dist/*.dmg
             desktop-agent/dist/*.exe
-          if-no-files-found: ignore
+          if-no-files-found: error
