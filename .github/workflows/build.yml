@@ -1,0 +1,70 @@
+name: Build desktop app
+
+# Builds the Evolut Productivity Agent for BOTH macOS and Windows on GitHub's
+# cloud machines. Run it by hand from the Actions tab ("Run workflow"), or it
+# runs automatically when a version tag like v1.0.2 is pushed. The finished
+# installers are attached to the run as downloadable artifacts.
+#
+# The app's native modules (uiohook-napi, active-win) and the macOS .dmg can
+# only be produced on their own OS, which is why each build runs on a matching
+# runner — macos-latest and windows-latest.
+
+on:
+  workflow_dispatch: {}
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            script: build:mac
+          - os: windows-latest
+            script: build:win
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        # The app lives in a subfolder of the repo, so every command runs here.
+        working-directory: desktop-agent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop-agent/package-lock.json
+
+      - name: Create .env from secrets
+        shell: bash
+        run: |
+          echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}" > .env
+          echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}" >> .env
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        shell: bash
+        # --publish never: just build the installers, never push a GitHub release.
+        run: npm run ${{ matrix.script }} -- --publish never
+        env:
+          # No Apple Developer certificate in CI, so build unsigned rather than
+          # failing while hunting for one. (Employees bypass Gatekeeper once on
+          # first open; see the README/handover notes.)
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}-installers
+          # Paths are relative to the repo root, not the working-directory above.
+          path: |
+            desktop-agent/dist/*.dmg
+            desktop-agent/dist/*.exe
+          if-no-files-found: ignore
