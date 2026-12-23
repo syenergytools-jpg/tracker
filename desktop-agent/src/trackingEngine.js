@@ -108,6 +108,10 @@ function start(userId) {
   currentUserId = userId;
   dailyState.setUser(userId);
 
+  // Hook first: if the OS refuses it, this throws and the agent stays "not
+  // running" instead of showing a session that records nothing.
+  uIOhook.start();
+
   running = true;
   sessionStartedAt = Date.now();
   blockKeyCount = 0;
@@ -116,7 +120,6 @@ function start(userId) {
   lastPollAt = null;
   lastSeenAppName = null;
 
-  uIOhook.start();
   appPollTimer = setInterval(pollForegroundApp, APP_POLL_MS);
   subBlockTimer = setInterval(() => {
     resolveSubBlock();

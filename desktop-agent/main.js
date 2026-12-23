@@ -5,7 +5,18 @@
 // (npm start) or packaged inside app.asar, since Electron's patched fs
 // reads plain text files out of an asar archive transparently.
 require('dotenv').config({ path: require('node:path').join(__dirname, '.env') });
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, dialog, powerMonitor } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  ipcMain,
+  screen,
+  dialog,
+  powerMonitor,
+  nativeImage,
+  systemPreferences,
+} = require('electron');
 const path = require('node:path');
 const { supabase, fetchProfile } = require('./src/supabaseClient');
 const trackingEngine = require('./src/trackingEngine');
@@ -64,8 +75,23 @@ function positionPopupNearTray() {
   const windowBounds = popupWindow.getBounds();
   const display = screen.getDisplayNearestPoint({ x: trayBounds.x, y: trayBounds.y });
   const x = Math.round(Math.min(trayBounds.x, display.workArea.x + display.workArea.width - windowBounds.width - 8));
-  const y = Math.round(display.workArea.y + display.workArea.height - windowBounds.height - 8);
+  // The tray is at the bottom on Windows but in the top menu bar on macOS.
+  const y =
+    process.platform === 'darwin'
+      ? display.workArea.y + 8
+      : Math.round(display.workArea.y + display.workArea.height - windowBounds.height - 8);
   popupWindow.setPosition(Math.max(x, display.workArea.x), Math.max(y, display.workArea.y), false);
+}
+
+// macOS can't load .ico files (and Tray throws on one), so its menu bar icon is
+// made from the PNG: 36px drawn at 2x = 18pt, sharp on Retina screens.
+function createTrayImage() {
+  if (process.platform !== 'darwin') return path.join(__dirname, 'icons', 'tray.ico');
+  const png = nativeImage
+    .createFromPath(path.join(__dirname, 'icons', 'icon.png'))
+    .resize({ width: 36, height: 36, quality: 'best' })
+    .toPNG();
+  return nativeImage.createFromBuffer(png, { scaleFactor: 2 });
 }
 
 function togglePopup() {
@@ -260,6 +286,11 @@ async function handleSignOut() {
 
 function handleStart() {
   if (!currentUser) return { ok: false, error: 'Not signed in' };
+  // macOS blocks the keyboard/mouse hook until the app is allowed under
+  // Accessibility. Passing true makes macOS show its own "grant access" prompt.
+  if (process.platform === 'darwin' && !systemPreferences.isTrustedAccessibilityClient(true)) {
+    return { ok: false, error: 'Allow Accessibility access, then click Start again' };
+  }
   const result = trackingEngine.start(currentUser.id);
   updateTrayState();
   return { ok: true, ...result };
@@ -323,8 +354,7 @@ app.whenReady().then(async () => {
   createPopupWindow();
   createFloatingWindow();
 
-  const trayIconPath = path.join(__dirname, 'icons', 'tray.ico');
-  tray = new Tray(trayIconPath);
+  tray = new Tray(createTrayImage());
   tray.on('click', togglePopup);
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -334,7 +364,7 @@ app.whenReady().then(async () => {
     ])
   );
   console.log(
-    `[evolut-productivity-agent] tray icon created from ${trayIconPath} — check the Windows taskbar's ` +
+    `[evolut-productivity-agent] tray icon created — on Windows, check the taskbar's ` +
       `hidden-icons overflow (the "^" near the clock) if you don't see it in the main tray area.`
   );
 

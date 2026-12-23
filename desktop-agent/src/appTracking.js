@@ -7,7 +7,9 @@ const path = require('node:path');
 // identity only, never content" rule as the rest of this project.
 async function getForegroundAppName() {
   try {
-    const result = await activeWin();
+    // No window titles needed, so don't require macOS's Screen Recording
+    // permission (without this every poll fails there). Windows ignores it.
+    const result = await activeWin({ screenRecordingPermission: false });
     if (!result?.owner?.path) return null;
     return path.basename(result.owner.path);
   } catch (err) {

@@ -5,9 +5,10 @@ name: Build desktop app
 # runs automatically when a version tag like v1.0.2 is pushed. The finished
 # installers are attached to the run as downloadable artifacts.
 #
-# The app's native modules (uiohook-napi, active-win) and the macOS .dmg can
-# only be produced on their own OS, which is why each build runs on a matching
-# runner — macos-latest and windows-latest.
+# The runner's macOS version does NOT decide which Macs the app runs on. That
+# comes from the Electron version and from what each native binary was compiled
+# for. Electron 43 is the last version that runs on macOS 12 (Monterey), so do
+# not upgrade to 44+ while anyone is still on it. The "Verify" step checks this.
 
 on:
   workflow_dispatch: {}
@@ -37,7 +38,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: desktop-agent/package-lock.json
 
@@ -46,18 +47,86 @@ jobs:
         run: |
           echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}" > .env
           echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}" >> .env
+
       - name: Install dependencies
         run: npm ci
+
+      # uiohook-napi ships ready-made Mac binaries that need macOS 13.5. The
+      # packaging step compiles its own copy for macOS 12, so keep the
+      # ready-made ones out of the app.
+      - name: Remove prebuilt Mac binaries
+        if: runner.os == 'macOS'
+        run: rm -rf node_modules/uiohook-napi/prebuilds/darwin-*
 
       - name: Build
         shell: bash
         # --publish never: just build the installers, never push a GitHub release.
         run: npm run ${{ matrix.script }} -- --publish never
         env:
-          # No Apple Developer certificate in CI, so build unsigned rather than
-          # failing while hunting for one. (Employees bypass Gatekeeper once on
-          # first open; see the README/handover notes.)
+          # No Apple Developer certificate in CI. The Mac app is "ad-hoc" signed
+          # (see "identity" in package.json); employees still have to allow it
+          # once on first open.
           CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Verify the Mac app runs on macOS 12
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAX_MACOS: "12.0"
+        run: |
+          newer() {
+            awk -v a="$1" -v b="$2" 'BEGIN {
+              split(a, x, "."); split(b, y, ".")
+              exit !(x[1]+0 > y[1]+0 || (x[1]+0 == y[1]+0 && x[2]+0 > y[2]+0))
+            }'
+          }
+          apps=0
+          failed=0
+
+          while IFS= read -r -d '' app; do
+            apps=$((apps + 1))
+            echo "== $app"
+
+            declared=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist")
+            echo "Info.plist minimum: macOS $declared"
+            if newer "$declared" "$MAX_MACOS"; then
+              echo "::error::Info.plist requires macOS $declared"
+              failed=1
+            fi
+
+            if [ ! -f "$app/Contents/Resources/app.asar.unpacked/node_modules/uiohook-napi/build/Release/uiohook_napi.node" ]; then
+              echo "::error::uiohook-napi was not compiled into the app"
+              failed=1
+            fi
+
+            # The Info.plist number is only a label. This reads what every
+            # binary in the app was really compiled for.
+            checked=0
+            while IFS= read -r -d '' file; do
+              case "$(file -b "$file")" in
+                *Mach-O*) ;;
+                *) continue ;;
+              esac
+              checked=$((checked + 1))
+              versions=$(otool -arch all -l "$file" | awk '
+                $1 == "cmd" { cmd = $2 }
+                cmd == "LC_BUILD_VERSION" && $1 == "minos" { print $2 }
+                cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }')
+              for version in $versions; do
+                if newer "$version" "$MAX_MACOS"; then
+                  echo "::error::needs macOS $version: ${file#"$app/"}"
+                  failed=1
+                fi
+              done
+            done < <(find "$app" -type f -print0)
+            echo "Checked $checked binaries"
+          done < <(find dist -type d -name "Evolut Productivity Agent.app" -print0)
+
+          if [ "$apps" -ne 2 ]; then
+            echo "::error::Expected an Intel and an Apple Silicon app, found $apps"
+            exit 1
+          fi
+          exit "$failed"
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
@@ -67,4 +136,4 @@ jobs:
           path: |
             desktop-agent/dist/*.dmg
             desktop-agent/dist/*.exe
-          if-no-files-found: ignore
+          if-no-files-found: error

@@ -46,6 +46,8 @@
       "icon": "icons/icon-mac.png",
       "category": "public.app-category.productivity",
       "minimumSystemVersion": "12.0",
+      "identity": "-",
+      "hardenedRuntime": false,
       "extendInfo": {
         "LSUIElement": 1
       }
