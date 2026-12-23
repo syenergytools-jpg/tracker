@@ -22,7 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # Apple-chip runners (macos-latest) were not picking the job up. This
+          # Intel one builds both the Intel and the Apple-chip installer.
+          - os: macos-15-intel
             script: build:mac
           - os: windows-latest
             script: build:win
