@@ -84,6 +84,7 @@ jobs:
           }
           apps=0
           failed=0
+          probe="$(mktemp -d)/binary"
 
           while IFS= read -r -d '' app; do
             apps=$((apps + 1))
@@ -110,7 +111,11 @@ jobs:
                 *) continue ;;
               esac
               checked=$((checked + 1))
-              versions=$(otool -arch all -l "$file" | awk '
+              # otool reads a path ending in "(...)" as "archive(member)", and
+              # Electron's helpers are named like "... Helper (GPU)", so hand
+              # it a link with a plain name.
+              ln -sf "$PWD/$file" "$probe"
+              versions=$(otool -arch all -l "$probe" | awk '
                 $1 == "cmd" { cmd = $2 }
                 cmd == "LC_BUILD_VERSION" && $1 == "minos" { print $2 }
                 cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }')
